@@ -1,0 +1,4 @@
+buffer = 7;
+sair = buffer * 6;
+rax = sair + 1;
+= buffer + sair + rax
