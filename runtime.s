@@ -70,6 +70,17 @@ erro_div_zero:
   syscall
 
 
+erro_overflow:
+  mov $1, %rax                    # sys_write
+  mov $2, %rdi                    # stderr
+  mov $mensagem_overflow, %rsi     # dados
+  mov $tamanho_overflow, %rdx      # tamanho
+  syscall
+  mov $60, %rax                   # sys_exit
+  mov $1, %rdi                    # codigo de saida (1)
+  syscall
+
+
   .section .bss
   .lcomm buffer, 21
 
@@ -77,5 +88,9 @@ erro_div_zero:
 mensagem_div_zero:
   .ascii "Erro em tempo de execucao: divisao por zero\n"
   .set tamanho_div_zero, . - mensagem_div_zero
+
+mensagem_overflow:
+  .ascii "Erro em tempo de execucao: overflow de inteiros de 64 bits\n"
+  .set tamanho_overflow, . - mensagem_overflow
 
   .section .note.GNU-stack,"",@progbits
