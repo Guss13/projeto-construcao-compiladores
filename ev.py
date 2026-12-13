@@ -18,8 +18,10 @@ NOME_TIPO = {
     "-": "Sub",
     "*": "Mult",
     "/": "Div",
+    "%": "Resto",
     "=": "Igual",
     "==": "Igualdade",
+    "!=": "Diferente",
     "<": "Menor",
     ">": "Maior",
     ";": "PontoVirgula",
@@ -49,9 +51,9 @@ PALAVRAS_FUN = {"fun", "var", "main", "for"}
 PALAVRAS_RESERVADAS = {"if", "else", "while", "return"} | PALAVRAS_FUN
 ATRIBUICOES_COMPOSTAS = {"+=", "-=", "*=", "/="}
 ATUALIZACOES = {"++", "--"}
-COMPARACOES_FUN = {"<=", ">="}
+COMPARACOES_FUN = {"<=": ">", ">=": "<", "!=": "=="}
 OPERADORES_DUPLOS = ({"==", "&&", "||"} | ATRIBUICOES_COMPOSTAS |
-                     ATUALIZACOES | COMPARACOES_FUN)
+                     ATUALIZACOES | COMPARACOES_FUN.keys())
 
 
 class ErroLexico(Exception):
@@ -132,7 +134,7 @@ def tokenizar(texto):
             i += 2
             continue
 
-        if c in "+-*/()=;{}<>,!":
+        if c in "+-*/%()=;{}<>,!":
             tokens.append((c, c, i))
             i += 1
             continue
@@ -364,14 +366,13 @@ class Parser:
         esq = self.analisa_exp_a()
         operadores = {"<", ">", "=="}
         if self.modo_fun:
-            operadores |= COMPARACOES_FUN
+            operadores |= COMPARACOES_FUN.keys()
         while self.tipo_atual() in operadores:
             op, _, _ = self.avanca()
             dir_ = self.analisa_exp_a()
             if op in COMPARACOES_FUN:
                 # Uma comparacao invertida evita duplicar chamadas nos operandos.
-                op_inverso = ">" if op == "<=" else "<"
-                esq = teste_zero(("opbin", op_inverso, esq, dir_))
+                esq = teste_zero(("opbin", COMPARACOES_FUN[op], esq, dir_))
             else:
                 esq = ("opbin", op, esq, dir_)
         return esq
@@ -387,11 +388,12 @@ class Parser:
             tok = self.espia()
         return esq
 
-    # <exp_m> ::= <unario> (('*' | '/') <unario>)*
+    # <exp_m> ::= <unario> (('*' | '/' | '%') <unario>)*
     def analisa_exp_m(self):
         esq = self.analisa_unario()
         tok = self.espia()
-        while tok is not None and tok[0] in ("*", "/"):
+        operadores = ("*", "/", "%") if self.modo_fun else ("*", "/")
+        while tok is not None and tok[0] in operadores:
             self.avanca()
             dir_ = self.analisa_unario()
             esq = ("opbin", tok[0], esq, dir_)
@@ -517,9 +519,9 @@ def verifica_exp(no, tabela, locais):
         tabela.verifica_variavel(no[1], no[2], locais)
     elif no[0] == "chamada":
         _, nome, posicao, argumentos = no
-        if nome not in tabela.funcoes:
+        aridade = 1 if nome == "print" else tabela.funcoes.get(nome)
+        if aridade is None:
             raise ErroSemantico(posicao, "funcao '%s' nao declarada" % nome)
-        aridade = tabela.funcoes[nome]
         if len(argumentos) != aridade:
             raise ErroSemantico(
                 posicao, "funcao '%s' espera %d argumento(s), recebeu %d"
@@ -552,7 +554,7 @@ def verifica_comandos(comandos, tabela, locais):
 
 def verifica_funcao(no, tabela):
     _, nome, posicao, parametros, declaracoes, comandos, resultado = no
-    if nome in tabela.globais or nome in tabela.funcoes:
+    if nome == "print" or nome in tabela.globais or nome in tabela.funcoes:
         raise ErroSemantico(posicao, "nome global '%s' ja declarado" % nome)
     tabela.funcoes[nome] = len(parametros)
 
@@ -599,6 +601,9 @@ def avaliar(no, ambiente, funcoes):
     if no[0] == "chamada":
         _, nome, _, argumentos = no
         valores = [avaliar(arg, ambiente, funcoes) for arg in reversed(argumentos)]
+        if nome == "print":
+            print(valores[0])
+            return valores[0]
         _, _, _, parametros, declaracoes, comandos, resultado = funcoes[nome]
         locais = dict(zip((tok[1] for tok in parametros), reversed(valores)))
         escopo = ChainMap(locais, ambiente.maps[-1])
@@ -617,13 +622,13 @@ def avaliar(no, ambiente, funcoes):
         valor = a - b
     elif op == "*":
         valor = a * b
-    elif op == "/":
+    elif op in ("/", "%"):
         if b == 0:
             raise ErroExecucao("divisao por zero")
         q = a // b
         if a % b != 0 and (a < 0) != (b < 0):
             q += 1
-        valor = q
+        valor = q if op == "/" else a - q * b
     elif op == "<":
         valor = int(a < b)
     elif op == ">":
@@ -681,6 +686,8 @@ def simbolo(nome):
 
 
 def rotulo_funcao(nome):
+    if nome == "print":
+        return ".Lfun_print"
     return "fun_" + nome if nome in SIMBOLOS_RUNTIME else nome
 
 
@@ -768,19 +775,26 @@ def gerar_codigo(no, codigo, locais):
     elif op == "*":
         codigo.append("  imul %rbx, %rax")
         codigo.append("  jo erro_overflow")
-    elif op == "/":
+    elif op in ("/", "%"):
         codigo.append("  cmp $0, %rbx")
         codigo.append("  je erro_div_zero")
-        # IDIV tambem falha quando MINIMO / -1 nao cabe em 64 bits com sinal.
-        codigo.append("  movabs $%d, %%rcx" % MINIMO)
-        codigo.append("  cmp %rcx, %rax")
-        codigo.append("  sete %cl")
-        codigo.append("  cmp $-1, %rbx")
-        codigo.append("  sete %dl")
-        codigo.append("  and %cl, %dl")
-        codigo.append("  jnz erro_overflow")
+        if op == "/":
+            # IDIV tambem falha quando MINIMO / -1 nao cabe em 64 bits com sinal.
+            codigo.append("  movabs $%d, %%rcx" % MINIMO)
+            codigo.append("  cmp %rcx, %rax")
+            codigo.append("  sete %cl")
+            codigo.append("  cmp $-1, %rbx")
+            codigo.append("  sete %dl")
+            codigo.append("  and %cl, %dl")
+            codigo.append("  jnz erro_overflow")
+        else:
+            # Todo resto por -1 e zero, inclusive quando o quociente estouraria.
+            codigo.extend(["  cmp $-1, %rbx", "  jne 1f", "  xor %eax, %eax",
+                           "  jmp 2f", "1:"])
         codigo.append("  cqo")
         codigo.append("  idiv %rbx")
+        if op == "%":
+            codigo.extend(["  mov %rdx, %rax", "2:"])
     elif op in ("<", ">", "=="):
         instrucao = {"<": "setl", ">": "setg", "==": "setz"}[op]
         codigo.append("  xor %rcx, %rcx")

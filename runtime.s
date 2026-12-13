@@ -54,6 +54,13 @@ print_L0:
   syscall
   ret
 
+# Primitiva Fun: o argumento permanece na pilha enquanto imprime_num roda.
+.Lfun_print:
+  mov 8(%rsp), %rax
+  call imprime_num
+  mov 8(%rsp), %rax
+  ret
+
 sair:
   mov $60, %rax     # sys_exit
   xor %rdi, %rdi    # codigo de saida (0)
