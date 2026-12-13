@@ -1,4 +1,4 @@
-# Fun — Extensões e açúcar sintático (Atividade 10)
+# Fun — Projeto final
 
 Compilador em Python 3 para Fun, com interpretador e geração de assembly para
 Linux x86-64. O compilador roda diretamente, sem instalação de dependências ou
@@ -45,6 +45,19 @@ pilha, usa `RBP` para acessar parâmetros e locais e devolve o resultado em
 colisões com as rotinas de apoio.
 
 ## Extensões
+
+O projeto final acrescenta três recursos a Fun:
+
+- `a != b` retorna `1` quando os valores são diferentes e `0` quando são iguais.
+  Tem a mesma precedência das demais comparações.
+- `a % b` calcula o resto da divisão inteira, com a mesma precedência de
+  `*` e `/`. O quociente é truncado em direção a zero, então `-17 % 5`
+  devolve `-2`. Um divisor zero provoca erro de execução.
+- `print(x)` imprime um inteiro por linha e devolve o próprio valor.
+  Use a chamada em uma expressão, como `x = print(x);` ou
+  `return print(42);`. O nome `print` é reservado para a função primitiva.
+
+### Extensões da atividade 10
 
 O parser converte as extensões em atribuições, expressões, condicionais e
 laços já suportados pelo interpretador e pelo gerador de assembly.
@@ -112,3 +125,5 @@ e o assembly e na atualização desta documentação.
 Na atividade 10, o Codex auxiliou na leitura do enunciado, na implementação
 das transformações sintáticas, na criação e execução dos testes e na atualização
 da documentação.
+No projeto final, o Codex auxiliou na implementação de `!=`, `%` e
+`print(x)`, nos testes e na documentação.

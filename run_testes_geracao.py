@@ -43,6 +43,25 @@ def numero_cmd(valor):
 
 
 class TestesGeracao(unittest.TestCase):
+    def test_print_interpretado(self):
+        caminho = os.path.join(DIR, "testes", "fun", "impressao.fun")
+        resultado = subprocess.run(
+            [sys.executable, ev.__file__, caminho, "--interpretar"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(resultado.stderr, "")
+        self.assertTrue(resultado.stdout.endswith("\n-7\n29\n20\n\nValor: 42\n"))
+
+    @unittest.skipUnless(ASSEMBLY, "requer Linux x86-64 com as e ld")
+    def test_print_compilado(self):
+        caminho = os.path.join(DIR, "testes", "fun", "impressao.fun")
+        with open(caminho, encoding="utf-8") as arquivo:
+            resultado = executa_assembly(arquivo.read())
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(resultado.stderr, "")
+        self.assertEqual(resultado.stdout, "-7\n29\n20\n42\n")
+
     def test_compilacao_nao_executa_programa(self):
         texto = "{ while 1 {} return 1/0; }"
         with mock.patch.object(ev, "avaliar_programa", side_effect=AssertionError("executou o programa")):

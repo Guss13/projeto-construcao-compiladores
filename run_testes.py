@@ -92,6 +92,9 @@ CASOS_FUN = [
     ("erro_incremento_em_expressao.fun", None, "sintatico"),
     ("erro_declaracao_no_for.fun", None, "sintatico"),
     ("erro_logico_sem_curto_circuito.fun", None, "execucao"),
+    ("resto_e_diferenca.fun", 42, None),
+    ("erro_resto_zero.fun", None, "execucao"),
+    ("erro_aridade_print.fun", None, "semantico"),
 ]
 
 MENSAGEM = {
