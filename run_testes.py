@@ -83,6 +83,15 @@ CASOS_FUN = [
     ("erro_tipo_simbolo.fun", None, "semantico"),
     ("erro_lista.fun", None, "sintatico"),
     ("erro_literal_em_funcao.fun", 7, "geracao"),
+    ("atribuicoes_compostas.fun", 84, None),
+    ("comparacoes_inclusivas.fun", 4110, None),
+    ("logicos.fun", 2011, None),
+    ("for_aninhado.fun", 100, None),
+    ("var_e_if.fun", 40, None),
+    ("erro_passo_for.fun", None, "semantico"),
+    ("erro_incremento_em_expressao.fun", None, "sintatico"),
+    ("erro_declaracao_no_for.fun", None, "sintatico"),
+    ("erro_logico_sem_curto_circuito.fun", None, "execucao"),
 ]
 
 MENSAGEM = {

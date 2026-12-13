@@ -1,4 +1,4 @@
-# Fun — Funções (Atividade 09)
+# Fun — Extensões e açúcar sintático (Atividade 10)
 
 Compilador em Python 3 para Fun, com interpretador e geração de assembly para
 Linux x86-64. O compilador roda diretamente, sem instalação de dependências ou
@@ -44,10 +44,25 @@ pilha, usa `RBP` para acessar parâmetros e locais e devolve o resultado em
 `sair` recebem prefixos no assembly quando usados no fonte, para evitar
 colisões com as rotinas de apoio.
 
-A sintaxe Cmd da atividade 8 continua disponível para seus programas. Em Fun,
-as comparações mantêm a precedência e a associação de Cmd, com um operando
-obrigatório após cada operador. Listas de parâmetros e argumentos rejeitam
-vírgula final.
+## Extensões
+
+O parser converte as extensões em atribuições, expressões, condicionais e
+laços já suportados pelo interpretador e pelo gerador de assembly.
+
+- `x += E`, `x -= E`, `x *= E` e `x /= E` usam o valor da expressão inteira.
+- `x++` e `x--` são comandos e também podem aparecer no cabeçalho de um `for`.
+- `var x;` inicializa `x` com zero. Um `if` pode omitir o bloco `else`.
+- `<=` e `>=` compartilham a precedência de `<`, `>` e `==`. Cada
+  comparação avalia seus operandos uma vez.
+- `-` unário e `!` têm precedência sobre a aritmética. Depois da aritmética
+  vêm as comparações, `&&` e `||`, em ordem decrescente de precedência.
+  Zero é falso e qualquer outro inteiro é verdadeiro. Operadores lógicos
+  retornam `0` ou `1` e avaliam ambos os lados, da direita para a esquerda.
+- `for (I; E; P) { C }` executa `I` uma vez e depois testa `E` antes de cada
+  iteração. Após `C`, executa `P`. A inicialização e o passo atualizam
+  variáveis já declaradas, e as três partes do cabeçalho são obrigatórias.
+
+A sintaxe Cmd da atividade 8 continua disponível para seus programas.
 
 ## Execução
 
@@ -82,10 +97,10 @@ python3 run_testes.py --assembly
 ```
 
 A suíte executa os testes de Fun em `testes/fun/` e os de Cmd em
-`testes/cmd/`. Cobre recursão direta, chamadas aninhadas, escopo local,
-alteração de globais, funções com e sem argumentos e erros de sintaxe e
-semântica. A opção `--assembly` exige Linux x86-64 com `as` e `ld` e
-verifica o resultado dos binários.
+`testes/cmd/`. Inclui casos para as oito extensões, com laços aninhados,
+precedência, efeitos de chamadas e erros de sintaxe, semântica e execução.
+A opção `--assembly` exige Linux x86-64 com `as` e `ld` e verifica o resultado
+dos binários.
 
 ## Uso de LLMs
 
@@ -94,3 +109,6 @@ declarações anteriores. Na atividade 08, o Codex auxiliou na implementação
 de Cmd, nos testes e na documentação. Na atividade 09, o Codex auxiliou na
 leitura do enunciado, na implementação de Fun, nos testes com o interpretador
 e o assembly e na atualização desta documentação.
+Na atividade 10, o Codex auxiliou na leitura do enunciado, na implementação
+das transformações sintáticas, na criação e execução dos testes e na atualização
+da documentação.
