@@ -1,3 +1,4 @@
+from collections import ChainMap
 import os
 import sys
 
@@ -22,13 +23,18 @@ NOME_TIPO = {
     "<": "Menor",
     ">": "Maior",
     ";": "PontoVirgula",
+    ",": "Virgula",
+    "fun": "Fun",
+    "var": "Var",
+    "main": "Main",
     "if": "If",
     "else": "Else",
     "while": "While",
     "return": "Return",
 }
 
-PALAVRAS_RESERVADAS = {"if", "else", "while", "return"}
+PALAVRAS_FUN = {"fun", "var", "main"}
+PALAVRAS_RESERVADAS = {"if", "else", "while", "return"} | PALAVRAS_FUN
 
 
 class ErroLexico(Exception):
@@ -108,13 +114,18 @@ def tokenizar(texto):
             i += 2
             continue
 
-        if c in "+-*/()=;{}<>":
+        if c in "+-*/()=;{}<>,":
             tokens.append((c, c, i))
             i += 1
             continue
 
         raise ErroLexico(i, "caractere invalido '%s'" % c)
 
+    # Em Cmd, as novas palavras-chave ainda podem ser nomes de variavel.
+    if tokens and (tokens[0][0] in ("IDENT", "{") or
+                   (tokens[0][0] in PALAVRAS_FUN and len(tokens) > 1 and tokens[1][0] == "=")):
+        return [("IDENT" if tipo in PALAVRAS_FUN else tipo, lexema, pos)
+                for tipo, lexema, pos in tokens]
     return tokens
 
 
@@ -128,7 +139,9 @@ def imprime_tokens(tokens):
 #
 # Arvore sintatica representada por tuplas:
 #   ("programa", [declaracoes], [comandos], exp_final, texto_fonte)
-#   ("decl", nome, exp, texto_fonte)
+#   ("decl", nome, exp, texto_fonte, posicao)
+#   ("fun", nome, posicao, parametros, declaracoes_locais, comandos, exp_final)
+#   ("chamada", nome, posicao, argumentos)
 #   ("atrib", nome, exp, posicao, texto_fonte)
 #   ("if", condicao, [comandos_entao], [comandos_senao])
 #   ("while", condicao, [comandos])
@@ -140,13 +153,14 @@ def imprime_tokens(tokens):
 def texto_tokens(tokens):
     """Reconstroi o texto de uma sequencia de tokens (usado nos comentarios do assembly)."""
     texto = " ".join(lexema for _, lexema, _ in tokens)
-    return texto.replace("( ", "(").replace(" )", ")").replace(" ;", ";")
+    return texto.replace("( ", "(").replace(" )", ")").replace(" ;", ";").replace(" ,", ",")
 
 
 class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
+        self.modo_fun = self.tipo_atual() not in ("IDENT", "{")
 
     def espia(self):
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -169,20 +183,27 @@ class Parser:
             self.erro(esperado)
         return self.avanca()
 
-    # <programa> ::= <decl>* '{' <cmd>* 'return' <exp> ';' '}'
+    def tipo_atual(self):
+        tok = self.espia()
+        return tok[0] if tok is not None else None
+
+    # Fun: <decl>* 'main' '{' <cmd>* 'return' <exp> ';' '}'
     def analisa_programa(self):
         declaracoes = []
-        tok = self.espia()
-        while tok is not None and tok[0] == "IDENT":
-            declaracoes.append(self.analisa_decl())
-            tok = self.espia()
+        if not self.modo_fun:
+            # Mantem a entrada Cmd para os programas da atividade anterior.
+            while self.tipo_atual() == "IDENT":
+                declaracoes.append(self.analisa_decl())
+        else:
+            while self.tipo_atual() in ("var", "fun"):
+                if self.tipo_atual() == "fun":
+                    declaracoes.append(self.analisa_funcao())
+                else:
+                    declaracoes.append(self.analisa_decl(com_var=True))
+            self.consome("main", "'main'")
 
         self.consome("{", "'{'")
-        comandos = self.analisa_comandos()
-        self.consome("return", "'return'")
-        exp_final = self.analisa_exp()
-        self.consome(";", "';'")
-        self.consome("}", "'}'")
+        comandos, exp_final = self.analisa_corpo()
 
         extra = self.espia()
         if extra is not None:
@@ -191,14 +212,45 @@ class Parser:
             )
         return ("programa", declaracoes, comandos, exp_final, texto_tokens(self.tokens))
 
-    # <decl> ::= <ident> '=' <exp> ';'
-    def analisa_decl(self):
+    def analisa_corpo(self):
+        comandos = self.analisa_comandos()
+        self.consome("return", "'return'")
+        exp_final = self.analisa_exp()
+        self.consome(";", "';'")
+        self.consome("}", "'}'")
+        return comandos, exp_final
+
+    def analisa_lista(self, analisa_item):
+        self.consome("(", "'('")
+        itens = []
+        if self.tipo_atual() != ")":
+            itens.append(analisa_item())
+            while self.tipo_atual() == ",":
+                self.avanca()
+                itens.append(analisa_item())
+        self.consome(")", "')'")
+        return itens
+
+    def analisa_funcao(self):
+        self.consome("fun", "'fun'")
+        _, nome, posicao = self.consome("IDENT", "nome de funcao")
+        parametros = self.analisa_lista(lambda: self.consome("IDENT", "nome de parametro"))
+        self.consome("{", "'{'")
+        locais = []
+        while self.tipo_atual() == "var":
+            locais.append(self.analisa_decl(com_var=True))
+        comandos, exp_final = self.analisa_corpo()
+        return ("fun", nome, posicao, parametros, locais, comandos, exp_final)
+
+    def analisa_decl(self, com_var=False):
         inicio = self.pos
-        _, nome, _ = self.consome("IDENT", "nome de variavel")
+        if com_var:
+            self.consome("var", "'var'")
+        _, nome, posicao = self.consome("IDENT", "nome de variavel")
         self.consome("=", "'='")
         exp = self.analisa_exp()
         self.consome(";", "';'")
-        return ("decl", nome, exp, texto_tokens(self.tokens[inicio:self.pos]))
+        return ("decl", nome, exp, texto_tokens(self.tokens[inicio:self.pos]), posicao)
 
     # <cmd> ::= <if> | <while> | <atrib>
     def analisa_comandos(self):
@@ -278,7 +330,7 @@ class Parser:
             tok = self.espia()
         return esq
 
-    # <prim> ::= <num> | <ident> | '(' <exp> ')'
+    # <prim> ::= <num> | <ident> | '(' <exp> ')' | <chamada>
     def analisa_prim(self):
         tok = self.espia()
         if tok is not None and tok[0] == "NUMERO":
@@ -286,6 +338,8 @@ class Parser:
             return ("const", int(tok[1]))
         if tok is not None and tok[0] == "IDENT":
             self.avanca()
+            if self.modo_fun and self.tipo_atual() == "(":
+                return ("chamada", tok[1], tok[2], self.analisa_lista(self.analisa_exp))
             return ("var", tok[1], tok[2])
         if tok is not None and tok[0] == "(":
             self.avanca()
@@ -312,6 +366,9 @@ def imprime_exp(no):
         return str(no[1])
     if no[0] == "var":
         return no[1]
+    if no[0] == "chamada":
+        partes = ["chamada", no[1]] + [imprime_exp(arg) for arg in no[3]]
+        return "(%s)" % " ".join(partes)
     _, op, esq, dir_ = no
     return "(%s %s %s)" % (op, imprime_exp(esq), imprime_exp(dir_))
 
@@ -343,8 +400,17 @@ def imprime_comandos(comandos, linhas, nivel=1):
 def imprime_arvore(programa):
     _, declaracoes, comandos, exp_final, _ = programa
     linhas = ["(programa"]
-    for _, nome, exp, _ in declaracoes:
-        linhas.append("  (decl %s %s)" % (nome, imprime_exp(exp)))
+    for no in declaracoes:
+        if no[0] == "decl":
+            _, nome, exp, _, _ = no
+            linhas.append("  (decl %s %s)" % (nome, imprime_exp(exp)))
+        else:
+            _, nome, _, parametros, locais, corpo, resultado = no
+            linhas.append("  (fun %s (%s)" % (nome, " ".join(tok[1] for tok in parametros)))
+            for _, local, exp, _, _ in locais:
+                linhas.append("    (decl %s %s)" % (local, imprime_exp(exp)))
+            imprime_comandos(corpo, linhas, nivel=2)
+            linhas.append("    (resultado %s))" % imprime_exp(resultado))
     imprime_comandos(comandos, linhas)
     linhas.append("  (resultado %s))" % imprime_exp(exp_final))
     return "\n".join(linhas)
@@ -354,77 +420,115 @@ def imprime_arvore(programa):
 
 
 class TabelaSimbolos:
-    """Guarda, para cada nome, se a variavel foi declarada."""
+    """Registra variaveis globais e a aridade das funcoes ja declaradas."""
 
     def __init__(self):
-        self.simbolos = {}
+        self.globais = set()
+        self.funcoes = {}
 
-    def limpa(self):
-        self.simbolos = {}
-
-    def declara(self, nome):
-        self.simbolos[nome] = True
-
-    def declarada(self, nome):
-        return self.simbolos.get(nome, False)
+    def verifica_variavel(self, nome, posicao, locais):
+        if nome not in locais and nome not in self.globais:
+            raise ErroSemantico(posicao, "variavel '%s' nao declarada" % nome)
 
 
-# Tabela de simbolos global, como sugerido no enunciado.
-tabela_simbolos = TabelaSimbolos()
-
-
-def verifica_exp(no):
+def verifica_exp(no, tabela, locais):
     if no[0] == "var":
-        if not tabela_simbolos.declarada(no[1]):
-            raise ErroSemantico(no[2], "variavel '%s' nao declarada" % no[1])
+        tabela.verifica_variavel(no[1], no[2], locais)
+    elif no[0] == "chamada":
+        _, nome, posicao, argumentos = no
+        if nome not in tabela.funcoes:
+            raise ErroSemantico(posicao, "funcao '%s' nao declarada" % nome)
+        aridade = tabela.funcoes[nome]
+        if len(argumentos) != aridade:
+            raise ErroSemantico(
+                posicao, "funcao '%s' espera %d argumento(s), recebeu %d"
+                % (nome, aridade, len(argumentos))
+            )
+        for argumento in argumentos:
+            verifica_exp(argumento, tabela, locais)
     elif no[0] == "opbin":
-        verifica_exp(no[2])
-        verifica_exp(no[3])
+        verifica_exp(no[2], tabela, locais)
+        verifica_exp(no[3], tabela, locais)
 
 
-def verifica_comandos(comandos):
+def verifica_comandos(comandos, tabela, locais):
     """Verifica todos os blocos sem executar as condicoes ou criar variaveis."""
     for no in comandos:
         if no[0] == "atrib":
             _, nome, exp, posicao, _ = no
-            if not tabela_simbolos.declarada(nome):
-                raise ErroSemantico(posicao, "variavel '%s' nao declarada" % nome)
-            verifica_exp(exp)
+            tabela.verifica_variavel(nome, posicao, locais)
+            verifica_exp(exp, tabela, locais)
         elif no[0] == "if":
             _, condicao, comandos_entao, comandos_senao = no
-            verifica_exp(condicao)
-            verifica_comandos(comandos_entao)
-            verifica_comandos(comandos_senao)
+            verifica_exp(condicao, tabela, locais)
+            verifica_comandos(comandos_entao, tabela, locais)
+            verifica_comandos(comandos_senao, tabela, locais)
         elif no[0] == "while":
             _, condicao, corpo = no
-            verifica_exp(condicao)
-            verifica_comandos(corpo)
+            verifica_exp(condicao, tabela, locais)
+            verifica_comandos(corpo, tabela, locais)
+
+
+def verifica_funcao(no, tabela):
+    _, nome, posicao, parametros, declaracoes, comandos, resultado = no
+    if nome in tabela.globais or nome in tabela.funcoes:
+        raise ErroSemantico(posicao, "nome global '%s' ja declarado" % nome)
+    tabela.funcoes[nome] = len(parametros)
+
+    locais = set()
+    for _, parametro, posicao in parametros:
+        if parametro in locais:
+            raise ErroSemantico(posicao, "parametro '%s' repetido" % parametro)
+        locais.add(parametro)
+    for _, local, exp, _, _ in declaracoes:
+        verifica_exp(exp, tabela, locais)
+        locais.add(local)
+    verifica_comandos(comandos, tabela, locais)
+    verifica_exp(resultado, tabela, locais)
 
 
 def verifica_programa(programa):
     """Verifica declaracoes na ordem, todos os comandos e a expressao final."""
     _, declaracoes, comandos, exp_final, _ = programa
-    tabela_simbolos.limpa()
-    for _, nome, exp, _ in declaracoes:
-        verifica_exp(exp)
-        tabela_simbolos.declara(nome)
-    verifica_comandos(comandos)
-    verifica_exp(exp_final)
+    tabela = TabelaSimbolos()
+    locais = set()
+    for no in declaracoes:
+        if no[0] == "fun":
+            verifica_funcao(no, tabela)
+        else:
+            _, nome, exp, _, posicao = no
+            if nome in tabela.funcoes:
+                raise ErroSemantico(posicao, "nome global '%s' ja declarado" % nome)
+            verifica_exp(exp, tabela, locais)
+            tabela.globais.add(nome)
+    verifica_comandos(comandos, tabela, locais)
+    verifica_exp(exp_final, tabela, locais)
 
 
 # -------------------------------- Interpretador ------------------------------ #
 
 
-def avaliar(no, ambiente):
+def avaliar(no, ambiente, funcoes):
     if no[0] == "const":
         return no[1]
 
     if no[0] == "var":
         return ambiente[no[1]]
 
+    if no[0] == "chamada":
+        _, nome, _, argumentos = no
+        valores = [avaliar(arg, ambiente, funcoes) for arg in reversed(argumentos)]
+        _, _, _, parametros, declaracoes, comandos, resultado = funcoes[nome]
+        locais = dict(zip((tok[1] for tok in parametros), reversed(valores)))
+        escopo = ChainMap(locais, ambiente.maps[-1])
+        for _, local, exp, _, _ in declaracoes:
+            locais[local] = avaliar(exp, escopo, funcoes)
+        executar_comandos(comandos, escopo, funcoes)
+        return avaliar(resultado, escopo, funcoes)
+
     _, op, esq, dir_ = no
-    a = avaliar(esq, ambiente)
-    b = avaliar(dir_, ambiente)
+    b = avaliar(dir_, ambiente, funcoes)
+    a = avaliar(esq, ambiente, funcoes)
 
     if op == "+":
         valor = a + b
@@ -449,31 +553,39 @@ def avaliar(no, ambiente):
     return valor
 
 
-def executar_comandos(comandos, ambiente):
+def executar_comandos(comandos, ambiente, funcoes):
     """Executa os comandos em ordem, alterando o ambiente das variaveis."""
     for no in comandos:
         if no[0] == "atrib":
             _, nome, exp, _, _ = no
-            ambiente[nome] = avaliar(exp, ambiente)
+            locais, globais = ambiente.maps
+            destino = locais if nome in locais else globais
+            destino[nome] = avaliar(exp, ambiente, funcoes)
         elif no[0] == "if":
             _, condicao, comandos_entao, comandos_senao = no
-            if avaliar(condicao, ambiente) != 0:
-                executar_comandos(comandos_entao, ambiente)
+            if avaliar(condicao, ambiente, funcoes) != 0:
+                executar_comandos(comandos_entao, ambiente, funcoes)
             else:
-                executar_comandos(comandos_senao, ambiente)
+                executar_comandos(comandos_senao, ambiente, funcoes)
         elif no[0] == "while":
             _, condicao, corpo = no
-            while avaliar(condicao, ambiente) != 0:
-                executar_comandos(corpo, ambiente)
+            while avaliar(condicao, ambiente, funcoes) != 0:
+                executar_comandos(corpo, ambiente, funcoes)
 
 
 def avaliar_programa(programa):
     _, declaracoes, comandos, exp_final, _ = programa
-    ambiente = {}
-    for _, nome, exp, _ in declaracoes:
-        ambiente[nome] = avaliar(exp, ambiente)
-    executar_comandos(comandos, ambiente)
-    return avaliar(exp_final, ambiente)
+    globais = {}
+    ambiente = ChainMap({}, globais)
+    funcoes = {}
+    for no in declaracoes:
+        if no[0] == "fun":
+            funcoes[no[1]] = no
+        else:
+            _, nome, exp, _, _ = no
+            globais[nome] = avaliar(exp, ambiente, funcoes)
+    executar_comandos(comandos, ambiente, funcoes)
+    return avaliar(exp_final, ambiente, funcoes)
 
 
 # ----------------------------- Geracao de codigo ----------------------------- #
@@ -487,6 +599,16 @@ def simbolo(nome):
     return "var_" + nome if nome in SIMBOLOS_RUNTIME else nome
 
 
+def rotulo_funcao(nome):
+    return "fun_" + nome if nome in SIMBOLOS_RUNTIME else nome
+
+
+def endereco(nome, locais):
+    if nome in locais:
+        return "%d(%%rbp)" % locais[nome]
+    return simbolo(nome)
+
+
 def verifica_constantes_exp(no):
     if no[0] == "const":
         if not MINIMO <= no[1] <= MAXIMO:
@@ -494,6 +616,9 @@ def verifica_constantes_exp(no):
     elif no[0] == "opbin":
         verifica_constantes_exp(no[2])
         verifica_constantes_exp(no[3])
+    elif no[0] == "chamada":
+        for argumento in no[3]:
+            verifica_constantes_exp(argumento)
 
 
 def verifica_constantes_comandos(comandos):
@@ -512,28 +637,45 @@ def verifica_constantes_comandos(comandos):
 def verifica_constantes(programa):
     """Valida os literais sem executar expressoes, condicoes ou lacos."""
     _, declaracoes, comandos, exp_final, _ = programa
-    for _, _, exp, _ in declaracoes:
-        verifica_constantes_exp(exp)
+    for no in declaracoes:
+        if no[0] == "fun":
+            _, _, _, _, locais, corpo, resultado = no
+            for _, _, exp, _, _ in locais:
+                verifica_constantes_exp(exp)
+            verifica_constantes_comandos(corpo)
+            verifica_constantes_exp(resultado)
+        else:
+            verifica_constantes_exp(no[2])
     verifica_constantes_comandos(comandos)
     verifica_constantes_exp(exp_final)
 
 
-def gerar_codigo(no, codigo):
+def gerar_codigo(no, codigo, locais):
     """Acrescenta o assembly do no, deixando seu resultado em RAX."""
     if no[0] == "const":
         codigo.append("  movabs $%d, %%rax" % no[1])
         return
 
     if no[0] == "var":
-        codigo.append("  mov %s, %%rax" % simbolo(no[1]))
+        codigo.append("  mov %s, %%rax" % endereco(no[1], locais))
+        return
+
+    if no[0] == "chamada":
+        _, nome, _, argumentos = no
+        for argumento in reversed(argumentos):
+            gerar_codigo(argumento, codigo, locais)
+            codigo.append("  push %rax")
+        codigo.append("  call " + rotulo_funcao(nome))
+        if argumentos:
+            codigo.append("  add $%d, %%rsp" % (8 * len(argumentos)))
         return
 
     _, op, esq, dir_ = no
 
     # Salva o lado direito para manter a ordem da subtracao e da divisao.
-    gerar_codigo(dir_, codigo)
+    gerar_codigo(dir_, codigo, locais)
     codigo.append("  push %rax")
-    gerar_codigo(esq, codigo)
+    gerar_codigo(esq, codigo, locais)
     codigo.append("  pop %rbx")
 
     if op == "+":
@@ -572,53 +714,82 @@ def novo_rotulo(contador, nome):
     return rotulo
 
 
-def gerar_comandos(comandos, codigo, contador):
+def gerar_comandos(comandos, codigo, contador, locais):
     for no in comandos:
         if no[0] == "atrib":
             _, nome, exp, _, texto = no
             codigo.append("  # " + texto)
-            gerar_codigo(exp, codigo)
-            codigo.append("  mov %%rax, %s" % simbolo(nome))
+            gerar_codigo(exp, codigo, locais)
+            codigo.append("  mov %%rax, %s" % endereco(nome, locais))
         elif no[0] == "if":
             _, condicao, comandos_entao, comandos_senao = no
             falso = novo_rotulo(contador, "falso")
             fim = novo_rotulo(contador, "fim")
-            gerar_codigo(condicao, codigo)
+            gerar_codigo(condicao, codigo, locais)
             codigo.append("  cmp $0, %rax")
             codigo.append("  jz " + falso)
-            gerar_comandos(comandos_entao, codigo, contador)
+            gerar_comandos(comandos_entao, codigo, contador, locais)
             codigo.append("  jmp " + fim)
             codigo.append(falso + ":")
-            gerar_comandos(comandos_senao, codigo, contador)
+            gerar_comandos(comandos_senao, codigo, contador, locais)
             codigo.append(fim + ":")
         elif no[0] == "while":
             _, condicao, corpo = no
             inicio = novo_rotulo(contador, "inicio")
             fim = novo_rotulo(contador, "fim")
             codigo.append(inicio + ":")
-            gerar_codigo(condicao, codigo)
+            gerar_codigo(condicao, codigo, locais)
             codigo.append("  cmp $0, %rax")
             codigo.append("  jz " + fim)
-            gerar_comandos(corpo, codigo, contador)
+            gerar_comandos(corpo, codigo, contador, locais)
             codigo.append("  jmp " + inicio)
             codigo.append(fim + ":")
+
+
+def gerar_funcao(no, codigo, contador):
+    _, nome, _, parametros, declaracoes, comandos, resultado = no
+    nomes_parametros = [tok[1] for tok in parametros]
+    nomes_locais = dict.fromkeys(decl[1] for decl in declaracoes
+                               if decl[1] not in nomes_parametros)
+    tamanho = 8 * len(nomes_locais)
+    # Depois dos locais ficam o RBP salvo, o endereco de retorno e os argumentos.
+    locais = {param: tamanho + 16 + 8 * i for i, param in enumerate(nomes_parametros)}
+    offsets_locais = {local: 8 * i for i, local in enumerate(nomes_locais)}
+
+    codigo.extend(["", rotulo_funcao(nome) + ":", "  push %rbp"])
+    if tamanho:
+        codigo.append("  sub $%d, %%rsp" % tamanho)
+    codigo.append("  mov %rsp, %rbp")
+
+    for _, local, exp, texto, _ in declaracoes:
+        codigo.append("  # " + texto)
+        gerar_codigo(exp, codigo, locais)
+        if local in offsets_locais:
+            locais[local] = offsets_locais[local]
+        codigo.append("  mov %%rax, %s" % endereco(local, locais))
+
+    gerar_comandos(comandos, codigo, contador, locais)
+    gerar_codigo(resultado, codigo, locais)
+    if tamanho:
+        codigo.append("  add $%d, %%rsp" % tamanho)
+    codigo.extend(["  pop %rbp", "  ret"])
 
 
 def gerar_programa(programa):
     verifica_constantes(programa)
     _, declaracoes, comandos, exp_final, texto_fonte = programa
+    globais = [no for no in declaracoes if no[0] == "decl"]
+    funcoes = [no for no in declaracoes if no[0] == "fun"]
     contador = [0]
+    locais = {}
 
     codigo = ["# Programa-fonte:", "# " + texto_fonte]
 
     # 1. Uma diretiva .lcomm por variavel (redeclaracoes reutilizam o espaco).
     codigo.append("")
     codigo.append("  .section .bss")
-    variaveis = []
-    for _, nome, _, _ in declaracoes:
-        if nome not in variaveis:
-            variaveis.append(nome)
-            codigo.append("  .lcomm %s, 8" % simbolo(nome))
+    for nome in dict.fromkeys(no[1] for no in globais):
+        codigo.append("  .lcomm %s, 8" % simbolo(nome))
 
     codigo.append("")
     codigo.append("  .section .text")
@@ -627,19 +798,21 @@ def gerar_programa(programa):
     codigo.append("_start:")
 
     # 2. Codigo de cada declaracao, guardando RAX na variavel.
-    for _, nome, exp, texto in declaracoes:
+    for _, nome, exp, texto, _ in globais:
         codigo.append("  # " + texto)
-        gerar_codigo(exp, codigo)
+        gerar_codigo(exp, codigo, locais)
         codigo.append("  mov %%rax, %s" % simbolo(nome))
         codigo.append("")
 
     # 3. Comandos do corpo, seguidos pela expressao de resultado.
-    gerar_comandos(comandos, codigo, contador)
+    gerar_comandos(comandos, codigo, contador, locais)
     codigo.append("  # Resultado final")
-    gerar_codigo(exp_final, codigo)
+    gerar_codigo(exp_final, codigo, locais)
     codigo.append("")
     codigo.append("  call imprime_num")
     codigo.append("  call sair")
+    for funcao in funcoes:
+        gerar_funcao(funcao, codigo, contador)
     codigo.append("")
     codigo.append('  .include "runtime.s"')
     return "\n".join(codigo) + "\n"
@@ -650,7 +823,7 @@ def gerar_programa(programa):
 
 def main():
     if len(sys.argv) not in (2, 3):
-        print("uso: python3 ev.py <arquivo.cmd> [saida.s | - | --interpretar]", file=sys.stderr)
+        print("uso: python3 ev.py <arquivo.fun> [saida.s | - | --interpretar]", file=sys.stderr)
         sys.exit(1)
 
     caminho = sys.argv[1]
