@@ -1,7 +1,6 @@
 import contextlib
 import io
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -15,11 +14,12 @@ def analisa(texto):
 
 
 def exemplos_enunciado():
-    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CC-Atividade08_x86_linux.md")
-    with open(caminho, encoding="utf-8") as arquivo:
-        exemplos = re.findall(r"```text\s*\n(.*?)```", arquivo.read(), re.DOTALL)
-    # Exclui a gramatica e os esquemas que nao sao programas completos.
-    return [texto for texto in exemplos if re.search(r"^\s*return\b", texto, re.MULTILINE)]
+    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testes", "cmd")
+    exemplos = []
+    for nome in ("minimo", "delta", "soma", "resto", "mdc"):
+        with open(os.path.join(pasta, nome + ".cmd"), encoding="utf-8") as arquivo:
+            exemplos.append(arquivo.read())
+    return exemplos
 
 
 class TestesParser(unittest.TestCase):
@@ -170,7 +170,6 @@ class TestesSemantica(unittest.TestCase):
                     ev.verifica_programa(analisa(texto))
                 self.assertEqual(erro.exception.posicao, texto.index("desconhecida"))
                 self.assertIn("variavel 'desconhecida' nao declarada", erro.exception.mensagem)
-                self.assertFalse(ev.tabela_simbolos.declarada("desconhecida"))
 
     def test_inicializador_exige_declaracao_anterior(self):
         for texto in ["x=x+1; { return x; }", "x=y; y=1; { return x; }"]:

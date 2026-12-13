@@ -246,7 +246,7 @@ class TestesInterface(unittest.TestCase):
                 resultado = self.roda(*args)
                 self.assertEqual(resultado.returncode, 1)
                 self.assertEqual(resultado.stdout, "")
-                self.assertIn("<arquivo.cmd>", resultado.stderr)
+                self.assertIn("<arquivo.fun>", resultado.stderr)
 
     def test_destinos_de_saida(self):
         with tempfile.TemporaryDirectory() as pasta:

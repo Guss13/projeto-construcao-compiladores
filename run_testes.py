@@ -73,6 +73,17 @@ CASOS = [
     ("erro_overflow_divisao.cmd", 9223372036854775808, "overflow"),
     ("erro_constante_bloco_nao_executado.cmd", 0, "geracao"),
 ]
+CASOS_FUN = [
+    ("fibonacci.fun", 89, None),
+    ("escopos.fun", 46, None),
+    ("chamadas.fun", 7354, None),
+    ("erro_aridade.fun", None, "semantico"),
+    ("erro_adiantamento.fun", None, "semantico"),
+    ("erro_escopo.fun", None, "semantico"),
+    ("erro_tipo_simbolo.fun", None, "semantico"),
+    ("erro_lista.fun", None, "sintatico"),
+    ("erro_literal_em_funcao.fun", 7, "geracao"),
+]
 
 MENSAGEM = {
     "lexico": "Erro lexico",
@@ -194,11 +205,13 @@ def main():
         sys.exit(1)
 
     falhas = 0
-    for nome, valor_esperado, erro in CASOS:
-        caminho = os.path.join(TESTES, nome)
-        ok = executa_teste(testa_caso, caminho, valor_esperado, erro, executar)
-        print("%-38s %s" % (nome, "OK" if ok else "FALHOU"))
-        falhas += not ok
+    casos = [(TESTES, CASOS), (os.path.join(DIR, "testes", "fun"), CASOS_FUN)]
+    for pasta, grupo in casos:
+        for nome, valor_esperado, erro in grupo:
+            caminho = os.path.join(pasta, nome)
+            ok = executa_teste(testa_caso, caminho, valor_esperado, erro, executar)
+            print("%-38s %s" % (nome, "OK" if ok else "FALHOU"))
+            falhas += not ok
 
     ok = executa_teste(testa_modelo_assembly)
     print("%-38s %s" % ("modelo do assembly (.bss/.lcomm)", "OK" if ok else "FALHOU"))

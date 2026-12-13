@@ -1,9 +1,8 @@
-# Cmd — Comandos (Atividade 08)
+# Fun — Funções (Atividade 09)
 
-Compilador em Python para Cmd, com análise léxica, sintática e semântica,
-interpretador e geração de assembly x86-64 para Linux. Evolui a linguagem EV da
-Atividade 07, mantendo o script `ev.py`. Requer Python 3, sem dependências
-externas; o compilador é executado diretamente, sem etapa de compilação.
+Compilador em Python 3 para Fun, com interpretador e geração de assembly para
+Linux x86-64. O compilador roda diretamente, sem instalação de dependências ou
+etapa de compilação.
 
 ## Grupo
 
@@ -14,76 +13,66 @@ externas; o compilador é executado diretamente, sem etapa de compilação.
 
 ## Linguagem
 
-A sintaxe segue Cmd do [enunciado](CC-Atividade08_x86_linux.md), sem as extensões
-opcionais da seção 7:
+Declare globais com `var` e funções com `fun` antes do bloco `main`.
+Cada função pode receber zero ou mais parâmetros e declarar variáveis locais
+no início do corpo. O corpo termina em `return expressão;`, como o de `main`.
 
 ```text
-<programa> ::= <decl>* '{' <cmd>* 'return' <exp> ';' '}'
-<decl>     ::= <id> '=' <exp> ';'
-<cmd>      ::= <if> | <while> | <atrib>
-<if>       ::= 'if' <exp> '{' <cmd>* '}' 'else' '{' <cmd>* '}'
-<while>    ::= 'while' <exp> '{' <cmd>* '}'
-<atrib>    ::= <id> '=' <exp> ';'
-<exp>      ::= <exp_a> (('<' | '>' | '==') <exp_a>)*
-<exp_a>    ::= <exp_m> (('+' | '-') <exp_m>)*
-<exp_m>    ::= <prim> (('*' | '/') <prim>)*
-<prim>     ::= <num> | <id> | '(' <exp> ')'
-<id>       ::= <letra><letra_digito>*
-<num>      ::= <digito><digito>*
+var base = 40;
+
+fun soma(a, b) {
+    var resultado = a + b;
+    return resultado;
+}
+
+main {
+    return soma(base, 2);
+}
 ```
 
-Declarações ficam antes do corpo. Atribuições alteram somente variáveis já
-declaradas. Usar uma variável não declarada é erro, inclusive em blocos que não
-seriam executados. Redeclarações antes do corpo são permitidas, como em EV:
-o inicializador pode usar o valor anterior e a variável reutiliza seu espaço.
+Parâmetros são passados por valor. Parâmetros e locais têm precedência sobre
+globais ao ler ou atribuir variáveis. Chamadas buscam funções no escopo global.
+As declarações entram em escopo na ordem do fonte. Uma função pode chamar a
+si própria e funções já declaradas. Globais e locais podem ser redeclaradas,
+reutilizando o valor anterior no inicializador. Nomes de parâmetros e nomes
+globais de funções precisam ser únicos em seus respectivos escopos.
 
-O `if` exige `else`; as chaves são obrigatórias e os blocos podem estar vazios.
-O único `return` fica no final do corpo principal. Zero representa falso e qualquer
-inteiro diferente de zero representa verdadeiro. Comparações produzem `0` ou `1`,
-têm precedência menor que a aritmética e associam à esquerda: `a < b < c` equivale
-a `(a < b) < c`. A produção de comparação acima resolve o `*` adicional presente
-no enunciado, exigindo um operando após cada operador.
+Os dois modos avaliam argumentos do último ao primeiro e operandos binários
+da direita para a esquerda. No assembly, cada chamada reserva seu espaço na
+pilha, usa `RBP` para acessar parâmetros e locais e devolve o resultado em
+`RAX`. O chamador remove os argumentos após o retorno. Os nomes `buffer` e
+`sair` recebem prefixos no assembly quando usados no fonte, para evitar
+colisões com as rotinas de apoio.
 
-Identificadores usam letras ASCII e dígitos, começam por letra e distinguem
-maiúsculas de minúsculas. `if`, `else`, `while` e `return` são reservadas.
-Não há menos unário: um negativo pode ser escrito como `0 - 1`.
+A sintaxe Cmd da atividade 8 continua disponível para seus programas. Em Fun,
+as comparações mantêm a precedência e a associação de Cmd, com um operando
+obrigatório após cada operador. Listas de parâmetros e argumentos rejeitam
+vírgula final.
 
 ## Execução
 
-Na raiz do projeto, para obter tokens, árvore em notação prefixada e valor:
+Na raiz do repositório, use `--interpretar` para exibir tokens, árvore
+sintática e resultado. O exemplo abaixo produz `Valor: 89`.
 
 ```sh
-python3 ev.py testes/cmd/soma.cmd --interpretar
+python3 ev.py testes/fun/fibonacci.fun --interpretar
 ```
 
-O exemplo termina com `Valor: 45`. Para gerar assembly, montar, ligar e executar,
-use Linux x86-64 com GNU `as` e `ld` (no Windows, pode usar Ubuntu via WSL):
+Para gerar assembly, montar e executar no Linux x86-64, use GNU `as` e `ld`.
+Execute a montagem na raiz para que o montador encontre `runtime.s`.
 
 ```sh
-python3 ev.py testes/cmd/soma.cmd programa.s
+python3 ev.py testes/fun/fibonacci.fun programa.s
 as --64 -o programa.o programa.s
 ld -o programa programa.o
 ./programa
 ```
 
-A saída do binário é `45`. Execute a montagem na raiz para localizar `runtime.s`.
-Sem o segundo argumento, o compilador salva `testes/cmd/soma.s`; com `-`, imprime
-somente assembly em stdout. A entrada não pode ser usada como arquivo de saída.
-Erros são enviados a stderr com código 1; erros léxicos, sintáticos e semânticos
-incluem a posição no arquivo.
-
-## Limites numéricos
-
-O interpretador usa inteiros Python, sem o limite de 64 bits do assembly. Na
-compilação, literais devem estar entre `0` e `9223372036854775807`, mesmo em ramos
-não executados. Valores negativos são obtidos por expressões. O assembly usa
-inteiros com sinal entre `-9223372036854775808` e `9223372036854775807`.
-
-Overflow em soma, subtração, multiplicação ou divisão (`-2^63 / -1`) e divisão por
-zero são detectados durante a execução do binário, com mensagem em stderr e
-código 1. Ramos não executados não provocam esses erros aritméticos. A divisão
-inteira trunca em direção a zero. A compilação percorre a árvore sem executar
-o programa, inclusive quando ele contém um laço infinito.
+O binário imprime `89`. Com `-` no lugar de `programa.s`, o compilador
+imprime o assembly na saída padrão. Sem o segundo argumento, grava um
+arquivo `.s` ao lado do fonte. O interpretador usa inteiros de precisão
+arbitrária. O assembly usa inteiros com sinal de 64 bits e detecta overflow
+e divisão por zero.
 
 ## Testes
 
@@ -92,23 +81,16 @@ python3 run_testes.py
 python3 run_testes.py --assembly
 ```
 
-A suíte verifica 58 programas em `testes/cmd/`, o modelo de assembly, programas
-longos e 44 testes unitários. Inclui delta (`8`), soma (`45`), resto (`2`), MDC
-(`6`), comandos aninhados, comparações e erros. Em Linux x86-64 com `as` e `ld`,
-também monta e executa os binários; sem essas ferramentas, informa a etapa não
-verificada. `--assembly` exige essa etapa e falha se o ambiente não a suporta.
-Dois testes geram 180 casos adicionais com semente fixa, comparando resultados
-calculados em Python, o interpretador e o assembly. Os subprocessos têm timeout
-de 10 segundos.
-
-Validação realizada no Ubuntu via WSL: suíte completa com `--assembly` aprovada
-e comportamento sem ferramentas de assembly conferido. As 30 fontes `.ev` em
-`testes/` foram preservadas como referência; a sintaxe antiga não é aceita.
+A suíte executa os testes de Fun em `testes/fun/` e os de Cmd em
+`testes/cmd/`. Cobre recursão direta, chamadas aninhadas, escopo local,
+alteração de globais, funções com e sem argumentos e erros de sintaxe e
+semântica. A opção `--assembly` exige Linux x86-64 com `as` e `ld` e
+verifica o resultado dos binários.
 
 ## Uso de LLMs
 
-As atividades 04 e 05 tiveram auxílio de Claude e Codex, conforme as declarações
-anteriores. Na Atividade 07, Claude auxiliou na adaptação para EV, nos testes e
-na documentação. Na Atividade 08, Codex auxiliou na análise do enunciado,
-planejamento das tarefas, implementação de Cmd, criação e execução dos testes
-e atualização da documentação.
+Nas atividades 04, 05 e 07, o grupo usou Claude e/ou Codex conforme as
+declarações anteriores. Na atividade 08, o Codex auxiliou na implementação
+de Cmd, nos testes e na documentação. Na atividade 09, o Codex auxiliou na
+leitura do enunciado, na implementação de Fun, nos testes com o interpretador
+e o assembly e na atualização desta documentação.
