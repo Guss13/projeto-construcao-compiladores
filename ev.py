@@ -27,14 +27,31 @@ NOME_TIPO = {
     "fun": "Fun",
     "var": "Var",
     "main": "Main",
+    "for": "For",
+    "+=": "SomaIgual",
+    "-=": "SubIgual",
+    "*=": "MultIgual",
+    "/=": "DivIgual",
+    "<=": "MenorIgual",
+    ">=": "MaiorIgual",
+    "++": "Incremento",
+    "--": "Decremento",
+    "&&": "ELogico",
+    "||": "OuLogico",
+    "!": "NegacaoLogica",
     "if": "If",
     "else": "Else",
     "while": "While",
     "return": "Return",
 }
 
-PALAVRAS_FUN = {"fun", "var", "main"}
+PALAVRAS_FUN = {"fun", "var", "main", "for"}
 PALAVRAS_RESERVADAS = {"if", "else", "while", "return"} | PALAVRAS_FUN
+ATRIBUICOES_COMPOSTAS = {"+=", "-=", "*=", "/="}
+ATUALIZACOES = {"++", "--"}
+COMPARACOES_FUN = {"<=", ">="}
+OPERADORES_DUPLOS = ({"==", "&&", "||"} | ATRIBUICOES_COMPOSTAS |
+                     ATUALIZACOES | COMPARACOES_FUN)
 
 
 class ErroLexico(Exception):
@@ -109,12 +126,13 @@ def tokenizar(texto):
             i = j
             continue
 
-        if c == "=" and i + 1 < n and texto[i + 1] == "=":
-            tokens.append(("==", "==", i))
+        operador = texto[i:i + 2]
+        if operador in OPERADORES_DUPLOS:
+            tokens.append((operador, operador, i))
             i += 2
             continue
 
-        if c in "+-*/()=;{}<>,":
+        if c in "+-*/()=;{}<>,!":
             tokens.append((c, c, i))
             i += 1
             continue
@@ -247,23 +265,27 @@ class Parser:
         if com_var:
             self.consome("var", "'var'")
         _, nome, posicao = self.consome("IDENT", "nome de variavel")
-        self.consome("=", "'='")
-        exp = self.analisa_exp()
+        if com_var and self.tipo_atual() == ";":
+            exp = ("const", 0)
+        else:
+            self.consome("=", "'='")
+            exp = self.analisa_exp()
         self.consome(";", "';'")
         return ("decl", nome, exp, texto_tokens(self.tokens[inicio:self.pos]), posicao)
 
     # <cmd> ::= <if> | <while> | <atrib>
     def analisa_comandos(self):
         comandos = []
-        tok = self.espia()
-        while tok is not None and tok[0] in ("if", "while", "IDENT"):
-            if tok[0] == "if":
+        while self.tipo_atual() in ("if", "while", "for", "IDENT"):
+            tipo = self.tipo_atual()
+            if tipo == "if":
                 comandos.append(self.analisa_if())
-            elif tok[0] == "while":
+            elif tipo == "while":
                 comandos.append(self.analisa_while())
+            elif tipo == "for":
+                comandos.extend(self.analisa_for())
             else:
                 comandos.append(self.analisa_atrib())
-            tok = self.espia()
         return comandos
 
     def analisa_bloco(self):
@@ -277,8 +299,10 @@ class Parser:
         self.consome("if", "'if'")
         condicao = self.analisa_exp()
         comandos_entao = self.analisa_bloco()
-        self.consome("else", "'else'")
-        comandos_senao = self.analisa_bloco()
+        comandos_senao = []
+        if self.tipo_atual() == "else" or not self.modo_fun:
+            self.consome("else", "'else'")
+            comandos_senao = self.analisa_bloco()
         return ("if", condicao, comandos_entao, comandos_senao)
 
     # <while> ::= 'while' <exp> '{' <cmd>* '}'
@@ -288,24 +312,68 @@ class Parser:
         comandos = self.analisa_bloco()
         return ("while", condicao, comandos)
 
-    # <atrib> ::= <ident> '=' <exp> ';'
-    def analisa_atrib(self):
+    def analisa_for(self):
+        self.consome("for", "'for'")
+        self.consome("(", "'('")
+        inicializacao = self.analisa_atrib()
+        condicao = self.analisa_exp()
+        self.consome(";", "';'")
+        passo = self.analisa_atrib(terminador=")")
+        corpo = self.analisa_bloco()
+        corpo.append(passo)
+        return inicializacao, ("while", condicao, corpo)
+
+    def analisa_atrib(self, terminador=";"):
         inicio = self.pos
         _, nome, posicao = self.consome("IDENT", "nome de variavel")
-        self.consome("=", "'='")
-        exp = self.analisa_exp()
-        self.consome(";", "';'")
-        return ("atrib", nome, exp, posicao, texto_tokens(self.tokens[inicio:self.pos]))
-
-    # <exp> ::= <exp_a> (('<' | '>' | '==') <exp_a>)*
-    def analisa_exp(self):
-        esq = self.analisa_exp_a()
-        tok = self.espia()
-        while tok is not None and tok[0] in ("<", ">", "=="):
+        tipo = self.tipo_atual()
+        if self.modo_fun and tipo in ATUALIZACOES:
             self.avanca()
+            exp = ("opbin", tipo[0], ("var", nome, posicao), ("const", 1))
+        elif self.modo_fun and tipo in ATRIBUICOES_COMPOSTAS:
+            self.avanca()
+            exp = ("opbin", tipo[0], ("var", nome, posicao), self.analisa_exp())
+        else:
+            self.consome("=", "'='")
+            exp = self.analisa_exp()
+        fim = self.pos
+        self.consome(terminador, repr(terminador))
+        if terminador == ";":
+            fim = self.pos
+        return ("atrib", nome, exp, posicao, texto_tokens(self.tokens[inicio:fim]))
+
+    def analisa_exp(self):
+        if self.modo_fun:
+            return self.analisa_logica(self.analisa_e, "||", ">", 0)
+        return self.analisa_comparacao()
+
+    def analisa_e(self):
+        return self.analisa_logica(self.analisa_comparacao, "&&", "==", 2)
+
+    def analisa_logica(self, operando, operador, comparacao, limite):
+        esq = operando()
+        while self.tipo_atual() == operador:
+            self.avanca()
+            dir_ = operando()
+            # Cada lado e avaliado uma vez e convertido em 0 ou 1.
+            soma = ("opbin", "+", teste_zero(teste_zero(esq)), teste_zero(teste_zero(dir_)))
+            esq = ("opbin", comparacao, soma, ("const", limite))
+        return esq
+
+    def analisa_comparacao(self):
+        esq = self.analisa_exp_a()
+        operadores = {"<", ">", "=="}
+        if self.modo_fun:
+            operadores |= COMPARACOES_FUN
+        while self.tipo_atual() in operadores:
+            op, _, _ = self.avanca()
             dir_ = self.analisa_exp_a()
-            esq = ("opbin", tok[0], esq, dir_)
-            tok = self.espia()
+            if op in COMPARACOES_FUN:
+                # Uma comparacao invertida evita duplicar chamadas nos operandos.
+                op_inverso = ">" if op == "<=" else "<"
+                esq = teste_zero(("opbin", op_inverso, esq, dir_))
+            else:
+                esq = ("opbin", op, esq, dir_)
         return esq
 
     # <exp_a> ::= <exp_m> (('+' | '-') <exp_m>)*
@@ -319,16 +387,25 @@ class Parser:
             tok = self.espia()
         return esq
 
-    # <exp_m> ::= <prim> (('*' | '/') <prim>)*
+    # <exp_m> ::= <unario> (('*' | '/') <unario>)*
     def analisa_exp_m(self):
-        esq = self.analisa_prim()
+        esq = self.analisa_unario()
         tok = self.espia()
         while tok is not None and tok[0] in ("*", "/"):
             self.avanca()
-            dir_ = self.analisa_prim()
+            dir_ = self.analisa_unario()
             esq = ("opbin", tok[0], esq, dir_)
             tok = self.espia()
         return esq
+
+    def analisa_unario(self):
+        if self.modo_fun and self.tipo_atual() in ("-", "!"):
+            op, _, _ = self.avanca()
+            exp = self.analisa_unario()
+            if op == "!":
+                return teste_zero(exp)
+            return ("opbin", "-", ("const", 0), exp)
+        return self.analisa_prim()
 
     # <prim> ::= <num> | <ident> | '(' <exp> ')' | <chamada>
     def analisa_prim(self):
@@ -347,6 +424,10 @@ class Parser:
             self.consome(")", "')'")
             return exp
         self.erro("numero, variavel ou '('")
+
+
+def teste_zero(exp):
+    return ("opbin", "==", exp, ("const", 0))
 
 
 def parsear(tokens):
