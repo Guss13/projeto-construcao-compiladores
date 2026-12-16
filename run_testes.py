@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 DIR = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(DIR, "ev.py")
+SCRIPT = os.path.join(DIR, "main.py")
 TESTES = os.path.join(DIR, "testes", "cmd")
 
 # (arquivo, valor_esperado, erro_esperado)
@@ -244,8 +244,15 @@ def main():
             print("%-38s %s" % (nome, "OK" if ok else "FALHOU"))
             falhas += not ok
 
-    # Inclui as verificacoes de tokens, arvore, semantica, interface e geracao.
-    suite = unittest.defaultTestLoader.loadTestsFromNames(["run_testes_parser", "run_testes_geracao"])
+    suite = unittest.defaultTestLoader.loadTestsFromNames([
+        "run_testes_lexica",
+        "run_testes_parser",
+        "run_testes_semantica",
+        "run_testes_impressao",
+        "run_testes_interpretador",
+        "run_testes_geracao",
+        "run_testes_interface",
+    ])
     resultado = unittest.TextTestRunner(verbosity=1).run(suite)
     falhas += len(resultado.failures) + len(resultado.errors)
 

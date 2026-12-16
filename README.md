@@ -77,20 +77,40 @@ laços já suportados pelo interpretador e pelo gerador de assembly.
 
 A sintaxe Cmd da atividade 8 continua disponível para seus programas.
 
+## Estrutura do compilador
+
+[main.py](main.py) é o ponto de entrada. Ele lê o código-fonte, chama as
+etapas de análise e encaminha a árvore sintática para o interpretador ou
+para o gerador de assembly, conforme os argumentos da linha de comando.
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| [analise_lexica.py](analise_lexica.py) | Converte o texto em tokens com tipo, lexema e posição. |
+| [analise_sintatica.py](analise_sintatica.py) | Contém o parser, que monta a árvore sintática a partir dos tokens. |
+| [analise_semantica.py](analise_semantica.py) | Verifica declarações, escopos e número de argumentos nas chamadas. |
+| [impressao.py](impressao.py) | Formata os tokens e a árvore exibidos com `--interpretar`. |
+| [interpretador.py](interpretador.py) | Executa o programa a partir da árvore sintática. |
+| [geracao_codigo.py](geracao_codigo.py) | Traduz a árvore sintática em assembly para Linux x86-64. |
+
+O assembly gerado inclui [runtime.s](runtime.s), que fornece rotinas de
+impressão, saída do programa e tratamento de erros de execução. O GNU
+`as` monta o arquivo `.s` e produz um objeto `.o`. O GNU `ld` faz a
+linkedição e produz o executável.
+
 ## Execução
 
 Na raiz do repositório, use `--interpretar` para exibir tokens, árvore
 sintática e resultado. O exemplo abaixo produz `Valor: 89`.
 
 ```sh
-python3 ev.py testes/fun/fibonacci.fun --interpretar
+python3 main.py testes/fun/fibonacci.fun --interpretar
 ```
 
 Para gerar assembly, montar e executar no Linux x86-64, use GNU `as` e `ld`.
 Execute a montagem na raiz para que o montador encontre `runtime.s`.
 
 ```sh
-python3 ev.py testes/fun/fibonacci.fun programa.s
+python3 main.py testes/fun/fibonacci.fun programa.s
 as --64 -o programa.o programa.s
 ld -o programa programa.o
 ./programa
@@ -104,16 +124,42 @@ e divisão por zero.
 
 ## Testes
 
+Execute os comandos a partir da raiz do repositório. O
+[run_testes.py](run_testes.py) roda os casos de integração de Cmd e Fun em
+`testes/cmd/` e `testes/fun/` e carrega todas as suítes da tabela abaixo.
+
 ```sh
 python3 run_testes.py
+```
+
+Em Linux x86-64 com GNU `as` e `ld`, o executor também verifica os
+binários. Use `--assembly` para exigir esse ambiente e receber um erro se
+ele estiver indisponível.
+
+```sh
 python3 run_testes.py --assembly
 ```
 
-A suíte executa os testes de Fun em `testes/fun/` e os de Cmd em
-`testes/cmd/`. Inclui casos para as oito extensões, com laços aninhados,
-precedência, efeitos de chamadas e erros de sintaxe, semântica e execução.
-A opção `--assembly` exige Linux x86-64 com `as` e `ld` e verifica o resultado
-dos binários.
+### Rodar uma etapa
+
+Cada suíte pode ser executada diretamente. Por exemplo, para rodar apenas
+os testes do parser, use `python3 run_testes_parser.py`.
+
+| Etapa | Comando |
+| --- | --- |
+| Análise léxica e tokenização | `python3 run_testes_lexica.py` |
+| Parser e análise sintática | `python3 run_testes_parser.py` |
+| Análise semântica | `python3 run_testes_semantica.py` |
+| Formatação de tokens e da árvore | `python3 run_testes_impressao.py` |
+| Interpretação | `python3 run_testes_interpretador.py` |
+| Geração de assembly e execução de binários | `python3 run_testes_geracao.py` |
+| Interface de linha de comando | `python3 run_testes_interface.py` |
+
+Na execução direta da suíte de geração, os testes que montam e executam
+binários são pulados quando o ambiente de assembly está indisponível.
+[apoio_testes.py](apoio_testes.py) reúne as funções compartilhadas pelas
+suítes, como carregar exemplos do enunciado e preparar o código-fonte
+para análise ou geração de assembly.
 
 ## Uso de LLMs
 
