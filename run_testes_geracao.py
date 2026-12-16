@@ -1,7 +1,7 @@
 import os
 import platform
-import re
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -9,18 +9,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-import ev
-from run_testes_parser import analisa, exemplos_enunciado
+import geracao_codigo
+import interpretador
+from apoio_testes import DIR, analisa, compila, exemplos_enunciado
 
-DIR = os.path.dirname(os.path.abspath(__file__))
+
 ASSEMBLY = (sys.platform == "linux" and platform.machine() == "x86_64"
             and shutil.which("as") and shutil.which("ld"))
-
-
-def compila(texto):
-    programa = analisa(texto)
-    ev.verifica_programa(programa)
-    return ev.gerar_programa(programa)
 
 
 def executa_assembly(texto):
@@ -43,16 +38,6 @@ def numero_cmd(valor):
 
 
 class TestesGeracao(unittest.TestCase):
-    def test_print_interpretado(self):
-        caminho = os.path.join(DIR, "testes", "fun", "impressao.fun")
-        resultado = subprocess.run(
-            [sys.executable, ev.__file__, caminho, "--interpretar"],
-            capture_output=True, text=True, timeout=10,
-        )
-        self.assertEqual(resultado.returncode, 0, resultado.stderr)
-        self.assertEqual(resultado.stderr, "")
-        self.assertTrue(resultado.stdout.endswith("\n-7\n29\n20\n\nValor: 42\n"))
-
     @unittest.skipUnless(ASSEMBLY, "requer Linux x86-64 com as e ld")
     def test_print_compilado(self):
         caminho = os.path.join(DIR, "testes", "fun", "impressao.fun")
@@ -64,23 +49,10 @@ class TestesGeracao(unittest.TestCase):
 
     def test_compilacao_nao_executa_programa(self):
         texto = "{ while 1 {} return 1/0; }"
-        with mock.patch.object(ev, "avaliar_programa", side_effect=AssertionError("executou o programa")):
+        with mock.patch.object(interpretador, "avaliar_programa", side_effect=AssertionError("executou o programa")):
             codigo = compila(texto)
         self.assertIn(".Lcmd_inicio", codigo)
         self.assertIn("idiv %rbx", codigo)
-
-    def test_compilacao_infinito_pela_interface(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "infinito.cmd")
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write("{ while 1 {} return 0; }")
-            resultado = subprocess.run(
-                [sys.executable, ev.__file__, caminho, "-"],
-                capture_output=True, text=True, timeout=10,
-            )
-        self.assertEqual(resultado.returncode, 0, resultado.stderr)
-        self.assertEqual(resultado.stderr, "")
-        self.assertIn("jmp .Lcmd_inicio", resultado.stdout)
 
     def test_constantes_grandes_em_toda_arvore(self):
         grande = "9223372036854775808"
@@ -96,25 +68,8 @@ class TestesGeracao(unittest.TestCase):
         ]
         for formato in casos:
             with self.subTest(formato=formato):
-                with self.assertRaises(ev.ErroGeracao):
+                with self.assertRaises(geracao_codigo.ErroGeracao):
                     compila(formato % grande)
-
-    def test_constante_invalida_nao_emite_saida(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "grande.cmd")
-            saida = os.path.join(pasta, "grande.s")
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write("{ return 9223372036854775808; }")
-            for destino in [saida, "-"]:
-                with self.subTest(destino=destino):
-                    resultado = subprocess.run(
-                        [sys.executable, ev.__file__, caminho, destino],
-                        capture_output=True, text=True, timeout=10,
-                    )
-                    self.assertEqual(resultado.returncode, 1)
-                    self.assertEqual(resultado.stdout, "")
-                    self.assertIn("Erro na geracao de codigo", resultado.stderr)
-                    self.assertFalse(os.path.exists(saida))
 
     def test_rotulos_unicos_e_reinicio_por_programa(self):
         texto = "x=0; { while x<2 { if x==0 { while 0 {} } else {} x=x+1; } if x>0 {} else {} return x; }"
@@ -137,13 +92,13 @@ class TestesGeracao(unittest.TestCase):
         casos = [(texto, valor, None) for texto, valor in zip(exemplos, [42, 8, 45, 2, 6])]
         minimo = "(0-9223372036854775807-1)"
         casos.extend([
-            ("{ return 9223372036854775807; }", ev.MAXIMO, None),
-            ("{ return %s; }" % minimo, ev.MINIMO, None),
+            ("{ return 9223372036854775807; }", geracao_codigo.MAXIMO, None),
+            ("{ return %s; }" % minimo, geracao_codigo.MINIMO, None),
             ("{ return 9223372036854775807+1; }", None, "overflow"),
             ("{ return %s-1; }" % minimo, None, "overflow"),
             ("{ return 9223372036854775807*2; }", None, "overflow"),
             ("{ return %s/(0-1); }" % minimo, None, "overflow"),
-            ("{ return %s/1; }" % minimo, ev.MINIMO, None),
+            ("{ return %s/1; }" % minimo, geracao_codigo.MINIMO, None),
             ("{ return (0-7)/3; }", -2, None),
             ("{ return 7/(0-3); }", -2, None),
             ("{ return (0-7)/(0-3); }", 2, None),
@@ -202,7 +157,7 @@ class TestesGeracao(unittest.TestCase):
                 valor = int(a > b)
             else:
                 valor = int(a == b)
-            if not ev.MINIMO <= valor <= ev.MAXIMO:
+            if not geracao_codigo.MINIMO <= valor <= geracao_codigo.MAXIMO:
                 return "0", 0
             return "(%s %s %s)" % (esq, op, dir_), valor
 
@@ -210,7 +165,7 @@ class TestesGeracao(unittest.TestCase):
             exp, esperado = expressao(5)
             texto = "{ return %s; }" % exp
             with self.subTest(texto=texto):
-                self.assertEqual(ev.avaliar_programa(analisa(texto)), esperado)
+                self.assertEqual(interpretador.avaliar_programa(analisa(texto)), esperado)
                 resultado = executa_assembly(texto)
                 self.assertEqual(resultado.returncode, 0, resultado.stderr)
                 self.assertEqual(resultado.stderr, "")
@@ -245,138 +200,11 @@ class TestesGeracao(unittest.TestCase):
                 return soma;
             }""" % (limite, interno, numero_cmd(corte), numero_cmd(a), numero_cmd(b))
             with self.subTest(texto=texto):
-                self.assertEqual(ev.avaliar_programa(analisa(texto)), esperado)
+                self.assertEqual(interpretador.avaliar_programa(analisa(texto)), esperado)
                 resultado = executa_assembly(texto)
                 self.assertEqual(resultado.returncode, 0, resultado.stderr)
                 self.assertEqual(resultado.stderr, "")
                 self.assertEqual(resultado.stdout, "%d\n" % esperado)
-
-
-class TestesInterface(unittest.TestCase):
-    def roda(self, *args):
-        return subprocess.run(
-            [sys.executable, ev.__file__] + list(args),
-            capture_output=True, text=True, timeout=10,
-        )
-
-    def test_uso(self):
-        for args in [(), ("entrada.cmd", "saida.s", "extra")]:
-            with self.subTest(args=args):
-                resultado = self.roda(*args)
-                self.assertEqual(resultado.returncode, 1)
-                self.assertEqual(resultado.stdout, "")
-                self.assertIn("<arquivo.fun>", resultado.stderr)
-
-    def test_destinos_de_saida(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "programa com espacos.cmd")
-            padrao = os.path.splitext(caminho)[0] + ".s"
-            explicito = os.path.join(pasta, "saida escolhida.s")
-            texto = "{ return 42; }"
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write(texto)
-            for args, destino in [((caminho,), padrao), ((caminho, explicito), explicito)]:
-                with self.subTest(destino=destino):
-                    resultado = self.roda(*args)
-                    self.assertEqual(resultado.returncode, 0, resultado.stderr)
-                    self.assertEqual(resultado.stdout, "")
-                    self.assertEqual(resultado.stderr, "")
-                    with open(destino, encoding="utf-8") as arquivo:
-                        self.assertEqual(arquivo.read(), compila(texto))
-            resultado = self.roda(caminho, "-")
-            self.assertEqual(resultado.returncode, 0, resultado.stderr)
-            self.assertEqual(resultado.stdout, compila(texto))
-            self.assertEqual(resultado.stderr, "")
-            with open(caminho, encoding="utf-8") as arquivo:
-                self.assertEqual(arquivo.read(), texto)
-
-    def test_soma_cmd(self):
-        caminho = os.path.join(DIR, "testes", "cmd", "soma.cmd")
-        resultado = self.roda(caminho, "-")
-        self.assertEqual(resultado.returncode, 0, resultado.stderr)
-        self.assertEqual(resultado.stderr, "")
-        with open(caminho, encoding="utf-8") as arquivo:
-            self.assertEqual(resultado.stdout, compila(arquivo.read()))
-        resultado = self.roda(caminho, "--interpretar")
-        self.assertEqual(resultado.returncode, 0, resultado.stderr)
-        self.assertEqual(resultado.stderr, "")
-        self.assertIn("Tokens:", resultado.stdout)
-        self.assertIn("Arvore:", resultado.stdout)
-        self.assertTrue(resultado.stdout.endswith("Valor: 45\n"))
-
-    def test_protecao_da_entrada(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "programa.cmd")
-            texto = "{ return 42; }"
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write(texto)
-            for destino in [caminho, os.path.join(pasta, ".", "programa.cmd")]:
-                with self.subTest(destino=destino):
-                    resultado = self.roda(caminho, destino)
-                    self.assertEqual(resultado.returncode, 1)
-                    self.assertEqual(resultado.stdout, "")
-                    self.assertIn("arquivo de saida deve ser diferente", resultado.stderr)
-                    with open(caminho, encoding="utf-8") as arquivo:
-                        self.assertEqual(arquivo.read(), texto)
-
-    def test_erros_do_compilador(self):
-        casos = [("{ return @; }", "Erro lexico"),
-                 ("{ return 1 }", "Erro sintatico"),
-                 ("{ return x; }", "Erro semantico"),
-                 ("{ return 9223372036854775808; }", "Erro na geracao de codigo")]
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "erro.cmd")
-            saida = os.path.join(pasta, "erro.s")
-            for texto, mensagem in casos:
-                with self.subTest(mensagem=mensagem):
-                    with open(caminho, "w", encoding="utf-8") as arquivo:
-                        arquivo.write(texto)
-                    resultado = self.roda(caminho, saida)
-                    self.assertEqual(resultado.returncode, 1)
-                    self.assertEqual(resultado.stdout, "")
-                    self.assertIn(mensagem, resultado.stderr)
-                    self.assertFalse(os.path.exists(saida))
-
-    def test_protecao_da_entrada_com_hard_link(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "entrada.cmd")
-            destino = os.path.join(pasta, "alias.s")
-            texto = "{ return 42; }"
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write(texto)
-            try:
-                os.link(caminho, destino)
-            except OSError as erro:
-                self.skipTest("sistema de arquivos sem suporte a hard links: %s" % erro)
-            resultado = self.roda(caminho, destino)
-            self.assertEqual(resultado.returncode, 1)
-            self.assertIn("arquivo de saida deve ser diferente", resultado.stderr)
-            with open(caminho, encoding="utf-8") as arquivo:
-                self.assertEqual(arquivo.read(), texto)
-
-    def test_erro_execucao_interpretador(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "erro.cmd")
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write("{ return 1/0; }")
-            resultado = self.roda(caminho, "--interpretar")
-        self.assertEqual(resultado.returncode, 1)
-        self.assertIn("Erro em tempo de execucao: divisao por zero", resultado.stderr)
-        self.assertNotIn("Valor:", resultado.stdout)
-
-    def test_erros_entrada_saida(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            caminho = os.path.join(pasta, "entrada.cmd")
-            resultado = self.roda(caminho, "-")
-            self.assertEqual(resultado.returncode, 1)
-            self.assertEqual(resultado.stdout, "")
-            self.assertIn("nao foi possivel abrir", resultado.stderr)
-            with open(caminho, "w", encoding="utf-8") as arquivo:
-                arquivo.write("{ return 42; }")
-            resultado = self.roda(caminho, pasta)
-            self.assertEqual(resultado.returncode, 1)
-            self.assertEqual(resultado.stdout, "")
-            self.assertIn("nao foi possivel salvar", resultado.stderr)
 
 
 if __name__ == "__main__":
